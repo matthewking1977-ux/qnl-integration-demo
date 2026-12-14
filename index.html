@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QNL integration demonstration: middle-tier search</title>
+<meta name="robots" content="noindex">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&family=Noto+Sans+Arabic:wght@400;600&display=swap" rel="stylesheet">
+<style>
+  :root { --ink:#141414; --mute:#5c5c5c; --line:#dcdcdc; --bg:#fafafa; --acc:#7a1f2b; --ok:#1d6b3a; --warn:#8a5a00; --bad:#9b1c1c; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: Roboto, "Noto Sans Arabic", system-ui, sans-serif; color:var(--ink); background:var(--bg); line-height:1.5; }
+  html[dir="rtl"] body { font-family: "Noto Sans Arabic", Roboto, system-ui, sans-serif; }
+  header { background:var(--ink); color:#fff; padding:20px 24px; }
+  header .row { max-width:1100px; margin:0 auto; display:flex; justify-content:space-between; align-items:center; gap:16px; flex-wrap:wrap; }
+  header h1 { font-size:20px; margin:0; font-weight:500; }
+  header p { margin:4px 0 0; color:#cfcfcf; font-size:14px; }
+  .lang { background:transparent; color:#fff; border:1px solid #888; padding:8px 14px; border-radius:4px; font:inherit; cursor:pointer; }
+  main { max-width:1100px; margin:0 auto; padding:24px; }
+  .flow { display:grid; grid-template-columns:repeat(5, auto); gap:8px; align-items:center; justify-content:start; font-size:13px; margin-bottom:20px; color:var(--mute); }
+  .flow span.box { border:1px solid var(--line); background:#fff; padding:6px 10px; border-radius:4px; color:var(--ink); }
+  .flow span.box.mt { border-color:var(--acc); color:var(--acc); font-weight:500; }
+  form { display:flex; gap:8px; flex-wrap:wrap; }
+  label.vh { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); }
+  input[type=search] { flex:1 1 320px; font:inherit; font-size:17px; padding:12px 14px; border:2px solid var(--ink); border-radius:4px; }
+  button { font:inherit; cursor:pointer; border-radius:4px; }
+  button.go { background:var(--acc); color:#fff; border:0; padding:12px 20px; font-weight:500; }
+  :focus-visible { outline:3px solid #1a5fb4; outline-offset:2px; }
+  .sim { margin:14px 0 0; display:flex; gap:8px; flex-wrap:wrap; align-items:center; font-size:14px; color:var(--mute); }
+  .sim button { background:#fff; border:1px solid var(--line); padding:6px 10px; }
+  .sim button[aria-pressed="true"] { border-color:var(--acc); color:var(--acc); font-weight:500; }
+  .grid { display:grid; grid-template-columns: 1fr 360px; gap:24px; margin-top:24px; }
+  @media (max-width: 900px) { .grid { grid-template-columns:1fr; } .flow { grid-template-columns:1fr; } }
+  .panel { background:#fff; border:1px solid var(--line); border-radius:6px; padding:16px; }
+  .panel h2 { font-size:15px; margin:0 0 10px; font-weight:500; }
+  .status { display:inline-block; padding:2px 8px; border-radius:3px; font-size:13px; font-weight:500; color:#fff; }
+  .s-ok { background:var(--ok); } .s-degraded-fallback { background:var(--warn); } .s-unavailable { background:var(--bad); } .s-invalid-request { background:var(--bad); }
+  ol.results { list-style:none; padding:0; margin:12px 0 0; }
+  ol.results li { border-top:1px solid var(--line); padding:12px 0; }
+  ol.results a { color:var(--ink); font-weight:500; text-decoration:underline; text-underline-offset:2px; }
+  .meta { color:var(--mute); font-size:13px; }
+  .tag { display:inline-block; font-size:12px; border:1px solid var(--line); padding:0 6px; border-radius:3px; margin-inline-end:4px; }
+  .tag.on { border-color:var(--ok); color:var(--ok); }
+  dl.timing { display:grid; grid-template-columns:auto 1fr; gap:4px 12px; margin:0; font-size:14px; }
+  dl.timing dt { color:var(--mute); }
+  .bar { height:10px; background:#eee; border-radius:5px; overflow:hidden; display:flex; margin:10px 0 4px; }
+  .bar i { display:block; height:100%; } .bar .u { background:#888; } .bar .m { background:var(--acc); }
+  pre { background:#f4f4f4; padding:10px; border-radius:4px; font-size:12px; overflow:auto; max-height:260px; direction:ltr; text-align:left; }
+  ul.trace { padding-inline-start:18px; margin:0; font-size:13px; }
+  .notice { margin-top:12px; padding:12px; border-inline-start:4px solid var(--bad); background:#fff5f5; }
+  footer { max-width:1100px; margin:0 auto; padding:0 24px 32px; font-size:13px; color:var(--mute); }
+  footer a { color:var(--ink); }
+</style>
+</head>
+<body>
+<header><div class="row">
+  <div>
+    <h1 data-i18n="title">Middle-tier integration demonstration</h1>
+    <p data-i18n="sub">QNL-RFQ-90 · Addendum 01, item 4 · Read-only · Not connected to any QNL system</p>
+  </div>
+  <button class="lang" id="langBtn" type="button" lang="ar">العربية</button>
+</div></header>
+
+<main>
+  <div class="flow" aria-hidden="true">
+    <span class="box" data-i18n="f1">Browser</span><span>→</span>
+    <span class="box mt" data-i18n="f2">Middle tier (server-side)</span><span>→</span>
+    <span class="box" data-i18n="f3">Open Library · fallbacks: Google Books, Internet Archive, Library of Congress</span>
+  </div>
+
+  <form id="f" role="search">
+    <label class="vh" for="q" data-i18n="label">Search library records</label>
+    <input type="search" id="q" name="q" maxlength="200" autocomplete="off" value="Al-Mutanabbi">
+    <button class="go" type="submit" data-i18n="search">Search</button>
+  </form>
+
+  <div class="sim" role="group" aria-labelledby="simLbl">
+    <span id="simLbl" data-i18n="simLbl">Simulate a primary-provider failure:</span>
+    <button type="button" data-sim="" aria-pressed="true" data-i18n="simNone">None</button>
+    <button type="button" data-sim="timeout" aria-pressed="false" data-i18n="simTimeout">Timeout</button>
+    <button type="button" data-sim="error" aria-pressed="false" data-i18n="simError">HTTP 503</button>
+    <button type="button" data-sim="bad-payload" aria-pressed="false" data-i18n="simBad">Unexpected response</button>
+  </div>
+
+  <div class="grid">
+    <section class="panel" aria-live="polite" id="out">
+      <h2 data-i18n="results">Results</h2>
+      <p class="meta" data-i18n="hint">Search in English or Arabic. Results are mapped from the provider's own format into one canonical record.</p>
+    </section>
+    <aside>
+      <section class="panel">
+        <h2 data-i18n="timing">Timing (Addendum item 26)</h2>
+        <div id="timing" class="meta" data-i18n="noTiming">Run a search to see upstream and middle-tier time reported separately.</div>
+      </section>
+      <section class="panel" style="margin-top:16px">
+        <h2 data-i18n="trace">What the middle tier did</h2>
+        <div id="trace" class="meta">–</div>
+      </section>
+      <section class="panel" style="margin-top:16px">
+        <h2 data-i18n="raw">Canonical response (JSON)</h2>
+        <pre id="raw">–</pre>
+      </section>
+    </aside>
+  </div>
+</main>
+
+<footer>
+  <p data-i18n-html="foot">Endpoints: <a href="/api/v1/search?q=Doha">/api/v1/search</a> · <a href="/api/v1/health">/api/v1/health</a> · <a href="/docs.html">Documentation</a> · <a href="/openapi.json">OpenAPI 3.0</a>. Production pattern: Azure API Management and containerised services on QNL Azure. Prepared by Vistas Global with FocusQ.</p>
+</footer>
+
+<script>
+const T = {
+  en: { title:'Middle-tier integration demonstration', sub:'QNL-RFQ-90 · Addendum 01, item 4 · Read-only · Not connected to any QNL system',
+    f1:'Browser', f2:'Middle tier (server-side)', f3:'Open Library · fallbacks: Google Books, Internet Archive, Library of Congress', label:'Search library records', search:'Search',
+    simLbl:'Simulate a primary-provider failure:', simNone:'None', simTimeout:'Timeout', simError:'HTTP 503', simBad:'Unexpected response',
+    results:'Results', hint:"Search in English or Arabic. Results are mapped from the provider's own format into one canonical record.",
+    timing:'Timing (Addendum item 26)', noTiming:'Run a search to see upstream and middle-tier time reported separately.', trace:'What the middle tier did', raw:'Canonical response (JSON)',
+    foot:'Endpoints: <a href="/api/v1/search?q=Doha">/api/v1/search</a> · <a href="/api/v1/health">/api/v1/health</a> · <a href="/docs.html">Documentation</a> · <a href="/openapi.json">OpenAPI 3.0</a>. Production pattern: Azure API Management and containerised services on QNL Azure. Prepared by Vistas Global with FocusQ.',
+    found:n=>`${n.toLocaleString('en')} records found`, from:'Source', online:'Online', total:'Total', upstream:'Upstream', mt:'Middle tier', searching:'Searching…', ext:'Continue your search externally',
+    st:{ 'ok':'OK', 'degraded-fallback':'Fallback used', 'unavailable':'Sources unavailable', 'invalid-request':'Invalid request' },
+    tr:t=>`${t.provider}, attempt ${t.attempt||'–'}: ${t.outcome}${t.reason?' ('+t.reason+')':''}${t.upstreamMs!=null?', '+t.upstreamMs+' ms':''}`, netErr:'The demonstration service could not be reached.' },
+  ar: { title:'عرض توضيحي للتكامل عبر الطبقة الوسيطة', sub:'QNL-RFQ-90 · الملحق 01، البند 4 · قراءة فقط · غير متصل بأي نظام من أنظمة المكتبة',
+    f1:'المتصفح', f2:'الطبقة الوسيطة (من جهة الخادم)', f3:'Open Library · البدائل: Google Books وInternet Archive ومكتبة الكونغرس', label:'البحث في سجلات المكتبة', search:'بحث',
+    simLbl:'محاكاة تعطّل المصدر الأساسي:', simNone:'لا شيء', simTimeout:'انتهاء المهلة', simError:'HTTP 503', simBad:'استجابة غير متوقعة',
+    results:'النتائج', hint:'ابحث بالعربية أو الإنجليزية. تُحوَّل النتائج من صيغة المصدر إلى سجلّ موحّد.',
+    timing:'التوقيت (البند 26 من الملحق)', noTiming:'نفّذ بحثًا لعرض زمن المصدر وزمن الطبقة الوسيطة كلٌّ على حدة.', trace:'ما قامت به الطبقة الوسيطة', raw:'الاستجابة الموحّدة (JSON)',
+    foot:'نقاط الوصول: <a href="/api/v1/search?q=Doha">/api/v1/search</a> · <a href="/api/v1/health">/api/v1/health</a> · <a href="/docs.html">التوثيق</a> · <a href="/openapi.json">OpenAPI 3.0</a>. نمط الإنتاج: Azure API Management وخدمات في حاويات على Azure الخاص بالمكتبة. إعداد فيستاس جلوبال بالتعاون مع FocusQ.',
+    found:n=>`عدد السجلات: ${n.toLocaleString('ar')}`, from:'المصدر', online:'متاح إلكترونيًا', total:'الإجمالي', upstream:'المصدر الخارجي', mt:'الطبقة الوسيطة', searching:'جارٍ البحث…', ext:'متابعة البحث خارجيًا',
+    st:{ 'ok':'ناجح', 'degraded-fallback':'تم استخدام المصدر البديل', 'unavailable':'المصادر غير متاحة', 'invalid-request':'طلب غير صالح' },
+    tr:t=>`${t.provider}، المحاولة ${t.attempt||'–'}: ${t.outcome}${t.reason?' ('+t.reason+')':''}${t.upstreamMs!=null?'، '+t.upstreamMs+' مللي ثانية':''}`, netErr:'تعذّر الوصول إلى خدمة العرض التوضيحي.' }
+};
+let lang = 'en', sim = '', last = null;
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+function applyLang() {
+  const t = T[lang];
+  document.documentElement.lang = lang; document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+  document.querySelectorAll('[data-i18n]').forEach(el => { const k = el.dataset.i18n; if (typeof t[k] === 'string') el.textContent = t[k]; });
+  document.querySelectorAll('[data-i18n-html]').forEach(el => { el.innerHTML = t[el.dataset.i18nHtml]; });
+  const b = $('#langBtn'); b.textContent = lang === 'ar' ? 'English' : 'العربية'; b.lang = lang === 'ar' ? 'en' : 'ar';
+  if (last) render(last);
+}
+$('#langBtn').onclick = () => { lang = lang === 'en' ? 'ar' : 'en'; applyLang(); };
+document.querySelectorAll('[data-sim]').forEach(b => b.onclick = () => {
+  sim = b.dataset.sim; document.querySelectorAll('[data-sim]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+});
+
+function render(d) {
+  const t = T[lang];
+  let h = `<h2>${esc(t.results)}</h2><p><span class="status s-${esc(d.status)}">${esc(t.st[d.status] || d.status)}</span> `;
+  if (d.source) h += `<span class="meta">${esc(t.from)}: ${esc(d.source.label)} · ${esc(t.found(d.total || 0))}</span>`;
+  h += `</p>`;
+  if (d.status === 'unavailable') h += `<div class="notice">${esc(d.message[lang])} <a href="${esc(d.referral)}">${esc(t.ext)}</a></div>`;
+  if (d.errors) h += `<div class="notice">${esc(d.errors.join('; '))}</div>`;
+  if (d.records && d.records.length) {
+    h += '<ol class="results">' + d.records.map(r => `<li><a href="${esc(r.link)}" rel="noopener" target="_blank" dir="auto">${esc(r.title)}</a>
+      <div class="meta" dir="auto">${esc(r.creators.join(', '))}${r.year ? ' · ' + esc(r.year) : ''}${r.languages.length ? ' · ' + esc(r.languages.join(', ')) : ''}</div>
+      <div><span class="tag">${esc(r.format)}</span>${r.online ? `<span class="tag on">${esc(t.online)}</span>` : ''}<span class="tag">${esc(r.source)}</span></div></li>`).join('') + '</ol>';
+  }
+  $('#out').innerHTML = h;
+  if (d.timing) {
+    const tm = d.timing, tot = Math.max(tm.totalMs, 1);
+    $('#timing').innerHTML = `<div class="bar"><i class="u" style="width:${tm.upstreamMs/tot*100}%"></i><i class="m" style="width:${tm.middleTierMs/tot*100}%"></i></div>
+      <dl class="timing"><dt>${esc(t.upstream)}</dt><dd>${tm.upstreamMs} ms</dd><dt>${esc(t.mt)}</dt><dd>${tm.middleTierMs} ms</dd><dt>${esc(t.total)}</dt><dd>${tm.totalMs} ms</dd></dl>`;
+  }
+  $('#trace').innerHTML = d.trace ? '<ul class="trace">' + d.trace.map(x => `<li>${esc(t.tr(x))}</li>`).join('') + '</ul>' : '–';
+  const slim = { ...d, records: (d.records || []).slice(0, 2) };
+  $('#raw').textContent = JSON.stringify(slim, null, 2);
+}
+
+$('#f').onsubmit = async e => {
+  e.preventDefault();
+  $('#out').innerHTML = `<h2>${esc(T[lang].results)}</h2><p class="meta">${esc(T[lang].searching)}</p>`;
+  const p = new URLSearchParams({ q: $('#q').value, lang, limit: '10' }); if (sim) p.set('simulate', sim);
+  try { const r = await fetch('/api/v1/search?' + p); last = await r.json(); render(last); }
+  catch { $('#out').innerHTML = `<div class="notice">${esc(T[lang].netErr)}</div>`; }
+};
+</script>
+</body>
+</html>

@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Documentation: QNL middle-tier integration demonstration</title>
+<meta name="robots" content="noindex">
+<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  body { font-family: Roboto, system-ui, sans-serif; color:#141414; max-width:1000px; margin:0 auto; padding:32px 24px 64px; line-height:1.6; }
+  h1 { font-weight:500; font-size:28px; margin-bottom:4px; } h2 { font-weight:500; margin-top:36px; border-bottom:1px solid #ddd; padding-bottom:4px; }
+  .sub { color:#5c5c5c; margin-top:0; }
+  table { border-collapse:collapse; width:100%; font-size:14px; } th, td { border:1px solid #ddd; padding:8px; text-align:left; vertical-align:top; } th { background:#f4f4f4; font-weight:500; }
+  code, pre { background:#f4f4f4; border-radius:3px; font-size:13px; } code { padding:1px 4px; } pre { padding:12px; overflow:auto; }
+  a { color:#7a1f2b; }
+</style>
+</head>
+<body>
+<h1>Middle-tier integration demonstration</h1>
+<p class="sub">QNL-RFQ-90 · Prepared by Vistas Global with FocusQ · Responds to Addendum 01, item 4 · <a href="/">Open the live demonstration</a></p>
+
+<h2>1. Purpose</h2>
+<p>Addendum 01 asks bidders to show, at tender stage, a documented, live, read-only integration with an external library discovery or search API, built through a server-side intermediary, with request and response mapping and evidence of failure handling. This service does exactly that. It is not connected to any QNL system and uses no QNL data or credentials.</p>
+
+<h2>2. Pattern</h2>
+<pre>Browser (bilingual front end)
+   │  GET /api/v1/search?q=…        (no upstream URLs or keys in the browser)
+   ▼
+Middle tier (server-side function)
+   ├─ validate input            → 400 with reasons if invalid
+   ├─ map request               → each provider's own parameters
+   ├─ call primary provider     → Open Library search API
+   │     timeout 4 s · 1 retry with backoff · circuit breaker (opens after 3 failures, 30 s cool-down)
+   ├─ on failure: fallback 1    → Google Books API (3 s; optional API key held server-side)
+   ├─ then: fallback 2          → Internet Archive search API (4 s)
+   ├─ then: fallback 3          → Library of Congress JSON API (8 s)
+   ├─ overall time budget       → 9 s for the whole request, so a slow source never hangs the page
+   ├─ map response              → one canonical record, whichever provider answered
+   ├─ on total failure          → usable 200 response, bilingual message, referral link
+   └─ measure                   → upstream time and middle-tier time reported separately
+   ▼
+Canonical JSON + X-Request-Id + Server-Timing headers</pre>
+
+<h2>3. Endpoints</h2>
+<table>
+<tr><th>Endpoint</th><th>Purpose</th></tr>
+<tr><td><code>GET /api/v1/search</code></td><td>Search. Parameters: <code>q</code> (required, ≤200 characters), <code>limit</code> (1–20), <code>lang</code> (<code>en</code>|<code>ar</code>), <code>simulate</code> (<code>timeout</code>|<code>error</code>|<code>bad-payload</code>, demonstration only).</td></tr>
+<tr><td><code>GET /api/v1/health</code></td><td>Settings and circuit-breaker state per provider.</td></tr>
+<tr><td><code>/openapi.json</code></td><td>OpenAPI 3.0 specification.</td></tr>
+</table>
+<p>Only <code>GET</code> is accepted; any other method returns 405. The integration is read-only.</p>
+
+<h2>4. Request and response mapping</h2>
+<table>
+<tr><th>Canonical field</th><th>Open Library</th><th>Google Books</th><th>Internet Archive</th><th>Library of Congress</th></tr>
+<tr><td>id</td><td><code>key</code> → <code>ol:…</code></td><td><code>id</code> → <code>gb:…</code></td><td><code>identifier</code> → <code>ia:…</code></td><td><code>id</code>/<code>url</code> → <code>loc:…</code></td></tr>
+<tr><td>title</td><td><code>title</code></td><td><code>title</code> + <code>subtitle</code></td><td><code>title</code></td><td><code>title</code></td></tr>
+<tr><td>creators</td><td><code>author_name[]</code> (first 3)</td><td><code>authors[]</code> (first 3)</td><td><code>creator</code> (first 3)</td><td><code>contributor[]</code> (first 3)</td></tr>
+<tr><td>year</td><td><code>first_publish_year</code></td><td>first 4 digits of <code>publishedDate</code></td><td><code>year</code></td><td>first 4 digits of <code>date</code></td></tr>
+<tr><td>languages</td><td><code>language[]</code>, MARC codes → ISO 639-1</td><td><code>language</code> (already ISO 639-1)</td><td><code>language</code>, codes or names → ISO 639-1</td><td><code>language[]</code>, names → ISO 639-1 where known</td></tr>
+<tr><td>online</td><td><code>ebook_access</code> public/borrowable, or <code>has_fulltext</code></td><td><code>accessInfo.viewability</code> is ALL_PAGES or PARTIAL</td><td>always true (digitised texts)</td><td><code>online_format[]</code> not empty</td></tr>
+<tr><td>subjects</td><td><code>subject[]</code> (first 4)</td><td><code>categories[]</code> (first 4)</td><td><code>subject</code> (first 4)</td><td><code>subject[]</code> (first 4)</td></tr>
+<tr><td>link</td><td><code>https://openlibrary.org</code> + <code>key</code></td><td><code>infoLink</code>, normalised to https</td><td><code>https://archive.org/details/</code> + <code>identifier</code></td><td><code>url</code>, normalised to https</td></tr>
+</table>
+<p>A response that does not match the expected shape raises a mapping error. It is not retried (the payload will not improve), and the next provider in the chain is tried instead. A Google Books search with no matches is a valid empty answer, not a failure.</p>
+
+<h2>5. Failure handling: how to see it working</h2>
+<table>
+<tr><th>Scenario</th><th>How to trigger</th><th>Expected behaviour</th></tr>
+<tr><td>Normal</td><td><a href="/api/v1/search?q=Doha">/api/v1/search?q=Doha</a></td><td><code>status: ok</code>, source Open Library</td></tr>
+<tr><td>Primary times out</td><td><a href="/api/v1/search?q=Doha&amp;simulate=timeout">simulate=timeout</a></td><td>Two attempts logged as failed, then <code>status: degraded-fallback</code>, source Google Books, or the next provider that answers</td></tr>
+<tr><td>Primary returns 503</td><td><a href="/api/v1/search?q=Doha&amp;simulate=error">simulate=error</a></td><td>Retry once with backoff, then fallback</td></tr>
+<tr><td>Primary returns an unexpected payload</td><td><a href="/api/v1/search?q=Doha&amp;simulate=bad-payload">simulate=bad-payload</a></td><td>Mapping error, no retry, fallback</td></tr>
+<tr><td>Repeated primary failures</td><td>Three simulated failures in a row on a warm instance</td><td>Circuit opens; primary is skipped for 30 s (visible in <code>trace</code> and <code>/api/v1/health</code>)</td></tr>
+<tr><td>Invalid input</td><td><a href="/api/v1/search?q=">q empty</a></td><td>400 with reasons</td></tr>
+<tr><td>All providers down</td><td>Real outage of every provider</td><td><code>status: unavailable</code>, bilingual message and referral link, never a raw error page</td></tr>
+</table>
+
+<h2>6. Observability</h2>
+<p>Every response carries <code>X-Request-Id</code> and a <code>Server-Timing</code> header with <code>upstream</code>, <code>middletier</code> and <code>total</code> durations. This is the measurement approach Addendum 01 item 26 asks for, so that upstream latency can be told apart from our own processing time. Each request also writes one structured log line (request ID, status, timing, trace), which in production goes to Azure Monitor and Application Insights.</p>
+
+<h2>7. From this demonstration to QNL production</h2>
+<table>
+<tr><th>Here</th><th>On QNL Azure</th></tr>
+<tr><td>Serverless function</td><td>Middle-tier container on AKS behind Azure API Management and Application Gateway with WAF</td></tr>
+<tr><td>In-instance circuit breaker</td><td>Shared circuit state (Azure Cache for Redis) and API Management policies</td></tr>
+<tr><td>Public providers, no credentials</td><td>Sierra, EZProxy, Dynamics 365, Springshare, Zendesk, Digital Repository and the Discovery System; secrets in Azure Key Vault</td></tr>
+<tr><td>Console logs</td><td>Azure Monitor and Application Insights, with alerts</td></tr>
+<tr><td>Four provider adapters</td><td>One adapter per system, all following this contract, so systems added after go-live (crowdsourcing platform, new repository, Discovery System) plug in without changing the website</td></tr>
+</table>
+
+<h2>8. Data and privacy</h2>
+<p>No personal data is collected or stored. Queries are passed to the public providers and are not retained by this service. The providers' content belongs to them and is shown only as search results with links back to the source.</p>
+</body>
+</html>
