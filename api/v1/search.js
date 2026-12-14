@@ -1,17 +1,23 @@
 const { search } = require('../../lib/middletier');
+const { authorise, send, queryOf } = require('../../lib/gateway');
 
+// GET /api/v1/search — requires X-API-Key; rate limited per key.
 module.exports = async (req, res) => {
   if (req.method !== 'GET') {
-    res.setHeader('Allow', 'GET');
-    return res.status(405).json({ status: 'method-not-allowed', message: 'This is a read-only integration.' });
+    return send(res, 405, { status: 'method-not-allowed', message: { en: 'This is a read-only integration.', ar: 'هذا تكامل للقراءة فقط.' } }, { Allow: 'GET' });
   }
-  const { status, body } = await search(req.query || {});
-  res.setHeader('X-Request-Id', body.requestId);
-  if (body.timing) {
-    res.setHeader('Server-Timing', `upstream;dur=${body.timing.upstreamMs}, middletier;dur=${body.timing.middleTierMs}, total;dur=${body.timing.totalMs}`);
-  }
-  const cacheable = body.status === 'ok' && !(req.query && req.query.simulate);
-  res.setHeader('Cache-Control', cacheable ? 'public, s-maxage=60, stale-while-revalidate=120' : 'no-store');
-  console.log(JSON.stringify({ evt: 'search', requestId: body.requestId, status: body.status, timing: body.timing, trace: body.trace }));
-  res.status(status).json(body);
+  const auth = authorise(req, res);
+  if (!auth) return;
+  return respond(res, await search(queryOf(req), { allowSimulate: auth.key.simulate }), auth.key.name);
 };
+
+/** Shared by the public API and the site's own server route. */
+function respond(res, { status, body }, keyName) {
+  const headers = { 'X-Request-Id': body.requestId };
+  if (body.timing) headers['Server-Timing'] = `upstream;dur=${body.timing.upstream_ms}, middletier;dur=${body.timing.middletier_ms}, total;dur=${body.timing.total_ms}`;
+  if (status === 503) headers['Retry-After'] = '30';
+  // One structured line per request: request ID, key, status, timing, trace and the query text.
+  console.log(JSON.stringify({ evt: 'search', requestId: body.requestId, key: keyName, httpStatus: status, status: body.status, q: body.query ? String(body.query.q).slice(0, 200) : undefined, timing: body.timing, trace: body.trace }));
+  send(res, status, body, headers);
+}
+module.exports.respond = respond;

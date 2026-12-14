@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Documentation: QNL middle-tier integration demonstration</title>
+<meta name="robots" content="noindex">
+<link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  body { font-family: Roboto, system-ui, sans-serif; color:#141414; max-width:1000px; margin:0 auto; padding:32px 24px 64px; line-height:1.6; }
+  h1 { font-weight:500; font-size:28px; margin-bottom:4px; } h2 { font-weight:500; margin-top:36px; border-bottom:1px solid #ddd; padding-bottom:4px; }
+  .sub { color:#5c5c5c; margin-top:0; }
+  table { border-collapse:collapse; width:100%; font-size:14px; } th, td { border:1px solid #ddd; padding:8px; text-align:left; vertical-align:top; } th { background:#f4f4f4; font-weight:500; }
+  code, pre { background:#f4f4f4; border-radius:3px; font-size:13px; } code { padding:1px 4px; } pre { padding:12px; overflow:auto; }
+  a { color:#7a1f2b; }
+</style>
+</head>
+<body>
+<h1>Middle-tier integration demonstration</h1>
+<p class="sub">QNL-RFQ-90 · Prepared by Vistas Global with FocusQ · Responds to Addendum 01, item 4 · <a href="/">Open the live demonstration</a></p>
+
+<h2>1. Purpose</h2>
+<p>Addendum 01 asks bidders to show, at tender stage, a documented, live, read-only integration with an external library discovery or search API, built through a server-side intermediary, with request and response mapping and evidence of failure handling. This service does exactly that. It is not connected to any QNL system and uses no QNL data or credentials.</p>
+<p><strong>Where it runs.</strong> This demo runs on Vercel. The production target is a containerised middle tier on Azure Kubernetes Service behind Azure API Management, on QNL's Azure subscription in Qatar Central.</p>
+
+<h2>2. Pattern</h2>
+<pre>Browser (bilingual front end)
+   │  GET /api/demo/search?q=…      (the site's own server route: it adds the API key on the server,
+   │                                 so no key and no upstream URL ever reaches the browser)
+   ▼
+Middle tier (Vercel serverless function in this demo)
+   ├─ authenticate              → X-API-Key header: 401 if missing, 403 if wrong
+   ├─ rate limit                → 30 requests a minute per key: 429 with Retry-After
+   ├─ validate input            → 400 with reasons if invalid
+   ├─ map request               → each provider's own parameters
+   ├─ call primary provider     → Open Library search API
+   │     timeout 4 s · 1 retry with backoff · circuit breaker (opens after 3 failures, 30 s cool-down)
+   ├─ on failure: fallback 1    → Google Books API (3 s; optional API key held server-side)
+   ├─ then: fallback 2          → Internet Archive search API (4 s)
+   ├─ then: fallback 3          → Library of Congress JSON API (8 s)
+   ├─ overall time budget       → 9 s hard cap for the whole request, retries and back-off included
+   ├─ map response              → one canonical record, whichever provider answered
+   ├─ on total failure          → 503 with a bilingual message and a referral link
+   └─ measure                   → upstream time and middle-tier time reported separately
+   ▼
+Canonical JSON + X-Request-Id + Server-Timing headers</pre>
+
+<h2>3. Endpoints</h2>
+<table>
+<tr><th>Endpoint</th><th>Purpose</th></tr>
+<tr><td><code>GET /api/v1/search</code></td><td>Search. API key required. Parameters: <code>q</code> (required, ≤200 characters), <code>limit</code> (1–20), <code>lang</code> (<code>en</code>|<code>ar</code>), <code>simulate</code> (<code>timeout</code>|<code>error</code>|<code>bad-payload</code>; demonstration only, demo key only).</td></tr>
+<tr><td><code>GET /api/v1/health</code></td><td>Without a key: overall status and version. With a valid key: provider settings and circuit-breaker state as well.</td></tr>
+<tr><td><code>/openapi.json</code></td><td>OpenAPI 3.0 specification.</td></tr>
+</table>
+<p>Only <code>GET</code> is accepted; any other method returns 405. The integration is read-only.</p>
+
+<h2 id="auth">3a. Authentication and rate limit</h2>
+<p>Every call to <code>/api/v1/search</code> needs an API key in the <code>X-API-Key</code> header. Keys are held server-side in Vercel environment variables; the demo homepage calls the API through its own server route, so its key never reaches the browser.</p>
+<table>
+<tr><th>Item</th><th>Value</th></tr>
+<tr><td>Public test key for evaluators</td><td><code>qnl-demo-public-7c41</code><br>This is a demo key, published here on purpose so evaluators can try the API. It is read-only, rate limited, gives no access to any QNL system, and may be rotated after the evaluation.</td></tr>
+<tr><td>Header</td><td><code>X-API-Key: qnl-demo-public-7c41</code></td></tr>
+<tr><td>Rate limit</td><td><strong>30 requests a minute per key.</strong> Every response carries <code>X-RateLimit-Limit</code> and <code>X-RateLimit-Remaining</code>.</td></tr>
+<tr><td>Missing key</td><td><code>401</code>, JSON body <code>{"status":"unauthorized", "message":{"en","ar"}}</code></td></tr>
+<tr><td>Wrong key</td><td><code>403</code>, JSON body <code>{"status":"forbidden", …}</code></td></tr>
+<tr><td>Over the limit</td><td><code>429</code> with a <code>Retry-After</code> header (seconds) and JSON body <code>{"status":"rate-limited", "retryAfterSeconds":…}</code></td></tr>
+</table>
+<pre>curl -H "X-API-Key: qnl-demo-public-7c41" "https://qnl-integration-demo.vercel.app/api/v1/search?q=Doha"</pre>
+<p>In this demo the limit is counted per serverless instance. In production the key check and the per-key limit are Azure API Management policies (subscription keys and rate-limit-by-key), counted across all instances.</p>
+
+<h2>4. Request and response mapping</h2>
+<table>
+<tr><th>Canonical field</th><th>Open Library</th><th>Google Books</th><th>Internet Archive</th><th>Library of Congress</th></tr>
+<tr><td>id</td><td><code>key</code> → <code>ol:…</code></td><td><code>id</code> → <code>gb:…</code></td><td><code>identifier</code> → <code>ia:…</code></td><td><code>id</code>/<code>url</code> → <code>loc:…</code></td></tr>
+<tr><td>title</td><td><code>title</code></td><td><code>title</code> + <code>subtitle</code></td><td><code>title</code></td><td><code>title</code></td></tr>
+<tr><td>creators</td><td><code>author_name[]</code> (first 3)</td><td><code>authors[]</code> (first 3)</td><td><code>creator</code> (first 3)</td><td><code>contributor[]</code> (first 3)</td></tr>
+<tr><td>year</td><td><code>first_publish_year</code></td><td>first 4 digits of <code>publishedDate</code></td><td><code>year</code></td><td>first 4 digits of <code>date</code></td></tr>
+<tr><td>languages</td><td><code>language[]</code>, MARC codes → ISO 639-1</td><td><code>language</code> (already ISO 639-1)</td><td><code>language</code>, codes or names → ISO 639-1</td><td><code>language[]</code>, names → ISO 639-1 where known</td></tr>
+<tr><td>online</td><td><code>ebook_access</code> public/borrowable, or <code>has_fulltext</code></td><td><code>accessInfo.viewability</code> is ALL_PAGES or PARTIAL</td><td>always true (digitised texts)</td><td><code>online_format[]</code> not empty</td></tr>
+<tr><td>subjects</td><td><code>subject[]</code> (first 4)</td><td><code>categories[]</code> (first 4)</td><td><code>subject</code> (first 4)</td><td><code>subject[]</code> (first 4)</td></tr>
+<tr><td>link</td><td><code>https://openlibrary.org</code> + <code>key</code></td><td><code>infoLink</code>, normalised to https</td><td><code>https://archive.org/details/</code> + <code>identifier</code></td><td><code>url</code>, normalised to https</td></tr>
+</table>
+<p>A response that does not match the expected shape raises a mapping error. It is not retried (the payload will not improve), and the next provider in the chain is tried instead. A Google Books search with no matches is a valid empty answer, not a failure.</p>
+
+<h2>5. Failure handling: how to see it working</h2>
+<p>Send the demo key with each request (see 3a), for example with the <code>curl</code> line above, or use the failure selector on the <a href="/">demo homepage</a>, which needs no key.</p>
+<table>
+<tr><th>Scenario</th><th>How to trigger</th><th>Expected behaviour</th></tr>
+<tr><td>Normal</td><td><code>/api/v1/search?q=Doha</code></td><td><code>status: ok</code>, source Open Library</td></tr>
+<tr><td>Primary times out</td><td><code>simulate=timeout</code></td><td>Two attempts logged as failed, then <code>status: degraded-fallback</code>, source Google Books, or the next provider that answers</td></tr>
+<tr><td>Primary returns 503</td><td><code>simulate=error</code></td><td>Retry once with backoff, then fallback</td></tr>
+<tr><td>Primary returns an unexpected payload</td><td><code>simulate=bad-payload</code></td><td>Mapping error, no retry, fallback</td></tr>
+<tr><td>Repeated primary failures</td><td>Three simulated failures in a row on a warm instance</td><td>Circuit opens; primary is skipped for 30 s (visible in <code>trace</code>, and in <code>/api/v1/health</code> when called with the key)</td></tr>
+<tr><td>Invalid input</td><td><code>q</code> empty</td><td>400 with reasons</td></tr>
+<tr><td>All providers down, or the time budget used up</td><td>Real outage of every provider</td><td>HTTP <code>503</code> with <code>Retry-After</code>, <code>status: unavailable</code>, a bilingual message and a referral link, never a raw error page</td></tr>
+<tr><td><code>simulate</code> without the demo key</td><td>Any other key</td><td><code>403</code>: failure simulation is a demonstration feature only</td></tr>
+</table>
+
+<h3>Time budget</h3>
+<p>The whole request has a hard budget of <strong>9 seconds</strong>, retries and back-off included. Each attempt gets the lower of its own timeout (Open Library 4 s, Google Books 3 s, Internet Archive 4 s, Library of Congress 8 s) and the time left in the budget. An attempt is not started with less than 0.5 s left, and a back-off wait that would leave less than that is skipped. So a slow provider can never push the request past 9 seconds: for example, if Open Library uses 8 s, Google Books gets at most the remaining 1 s. Each trace entry shows the <code>timeout_ms</code> it was given, and the response carries <code>budget.total_ms</code>.</p>
+
+<h3>Circuit state</h3>
+<p>In this demo the circuit state is held per serverless instance, so the search response and the health endpoint can briefly disagree. In production the circuit state is held in a shared store (Azure Managed Redis).</p>
+
+<h2>6. Observability</h2>
+<p>Every response carries <code>X-Request-Id</code> and a <code>Server-Timing</code> header with <code>upstream</code>, <code>middletier</code> and <code>total</code> durations. The JSON body carries the same three values under the same names: <code>timing.upstream_ms</code>, <code>timing.middletier_ms</code> and <code>timing.total_ms</code>.</p>
+<p><strong>The 800 ms average target (Addendum 01 item 26) is measured on middle-tier processing time only, excluding upstream provider time.</strong> Upstream time depends on the external provider and is reported separately. <code>middletier_ms</code> is total time minus upstream time, so on a request that retries it also includes the deliberate back-off wait (250 ms per retry); a normal request has no retries. The <a href="/#timing">demo homepage</a> runs a live sample of 10 requests and shows the middle-tier average against the 800 ms target, with upstream time alongside.</p>
+<p>Each request writes one structured log line (request ID, key name, status, timing, trace and the search query text). In production these logs go to Azure Monitor and Application Insights.</p>
+
+<h2>7. From this demonstration to QNL production</h2>
+<table>
+<tr><th>This demo (on Vercel)</th><th>Production target (QNL's Azure subscription, Qatar Central)</th></tr>
+<tr><td>Vercel serverless function</td><td>Containerised middle tier on Azure Kubernetes Service, behind Azure API Management and Application Gateway with WAF</td></tr>
+<tr><td>API key and rate limit checked in the function, per instance</td><td>API Management subscription keys and rate-limit-by-key policy, across all instances</td></tr>
+<tr><td>In-instance circuit breaker</td><td>Shared circuit state (Azure Managed Redis) and API Management policies</td></tr>
+<tr><td>Public providers (one optional Google Books key, held server-side)</td><td>Sierra, EZProxy, Dynamics 365, Springshare, Zendesk, Digital Repository and the Discovery System; secrets in Azure Key Vault</td></tr>
+<tr><td>Vercel runtime logs</td><td>Azure Monitor and Application Insights, with alerts</td></tr>
+<tr><td>Four provider adapters</td><td>One adapter per system, all following this contract, so systems added after go-live (crowdsourcing platform, new repository, Discovery System) plug in without changing the website</td></tr>
+</table>
+
+<h2>8. Data and privacy</h2>
+<p>No personal data is collected: there are no accounts, cookies or sign-in, and the service does not store queries in any database.</p>
+<p>Each request writes one structured log line to Vercel's runtime logs with the request ID, status, timing and trace. <strong>That log line can include the search query text.</strong> This project is on Vercel's Hobby plan, which keeps runtime logs for 1 hour; after that they are deleted. Queries are also passed to the public providers (Open Library, Google Books, Internet Archive, Library of Congress) to answer the search, under those providers' own terms.</p>
+<p>The providers' content belongs to them and is shown only as search results with links back to the source.</p>
+</body>
+</html>

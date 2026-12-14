@@ -35,7 +35,7 @@
   .panel { background:#fff; border:1px solid var(--line); border-radius:6px; padding:16px; }
   .panel h2 { font-size:15px; margin:0 0 10px; font-weight:500; }
   .status { display:inline-block; padding:2px 8px; border-radius:3px; font-size:13px; font-weight:500; color:#fff; }
-  .s-ok { background:var(--ok); } .s-degraded-fallback { background:var(--warn); } .s-unavailable { background:var(--bad); } .s-invalid-request { background:var(--bad); }
+  .s-ok { background:var(--ok); } .s-degraded-fallback { background:var(--warn); } .s-unavailable, .s-invalid-request, .s-rate-limited, .s-unauthorized, .s-forbidden { background:var(--bad); }
   ol.results { list-style:none; padding:0; margin:12px 0 0; }
   ol.results li { border-top:1px solid var(--line); padding:12px 0; }
   ol.results a { color:var(--ink); font-weight:500; text-decoration:underline; text-underline-offset:2px; }
@@ -49,6 +49,16 @@
   pre { background:#f4f4f4; padding:10px; border-radius:4px; font-size:12px; overflow:auto; max-height:260px; direction:ltr; text-align:left; }
   ul.trace { padding-inline-start:18px; margin:0; font-size:13px; }
   .notice { margin-top:12px; padding:12px; border-inline-start:4px solid var(--bad); background:#fff5f5; }
+  .sub { font-size:13px; font-weight:500; margin:16px 0 6px; }
+  .again { background:#fff; border:1px solid var(--line); padding:6px 10px; font-size:13px; margin-top:8px; }
+  .kpi { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:10px 0; font-size:13px; }
+  .kpi div { border:1px solid var(--line); border-radius:4px; padding:8px; }
+  .kpi b { display:block; font-size:22px; font-weight:500; font-variant-numeric:tabular-nums; }
+  .kpi .goal { color:var(--ok); } .kpi .miss { color:var(--bad); }
+  table.sample { width:100%; border-collapse:collapse; font-size:12px; font-variant-numeric:tabular-nums; }
+  table.sample th, table.sample td { border-top:1px solid var(--line); padding:3px 4px; text-align:start; font-weight:400; }
+  table.sample th { color:var(--mute); }
+  table.sample .n { text-align:end; white-space:nowrap; }
   footer { max-width:1100px; margin:0 auto; padding:0 24px 32px; font-size:13px; color:var(--mute); }
   footer a { color:var(--ink); }
 </style>
@@ -89,8 +99,12 @@
       <p class="meta" data-i18n="hint">Search in English or Arabic. Results are mapped from the provider's own format into one canonical record.</p>
     </section>
     <aside>
-      <section class="panel">
-        <h2 data-i18n="timing">Timing (Addendum item 26)</h2>
+      <section class="panel" id="timing-panel" aria-labelledby="timing-h">
+        <h2 id="timing-h" data-i18n="timing">Timing (Addendum item 26)</h2>
+        <p class="meta" data-i18n="target">The 800 ms average target (Addendum 01 item 26) is measured on middle-tier processing time only, excluding upstream provider time.</p>
+        <div id="sample" aria-live="polite"></div>
+        <button type="button" class="again" id="sampleBtn" data-i18n="again">Run the 10-request sample again</button>
+        <h3 class="sub" data-i18n="lastSearch">Your last search</h3>
         <div id="timing" class="meta" data-i18n="noTiming">Run a search to see upstream and middle-tier time reported separately.</div>
       </section>
       <section class="panel" style="margin-top:16px">
@@ -98,15 +112,15 @@
         <div id="trace" class="meta">–</div>
       </section>
       <section class="panel" style="margin-top:16px">
-        <h2 data-i18n="raw">Canonical response (JSON)</h2>
-        <pre id="raw">–</pre>
+        <h2 id="raw-h" data-i18n="raw">Canonical response (JSON)</h2>
+        <pre id="raw" tabindex="0" aria-labelledby="raw-h">–</pre>
       </section>
     </aside>
   </div>
 </main>
 
 <footer>
-  <p data-i18n-html="foot">Endpoints: <a href="/api/v1/search?q=Doha">/api/v1/search</a> · <a href="/api/v1/health">/api/v1/health</a> · <a href="/docs.html">Documentation</a> · <a href="/openapi.json">OpenAPI 3.0</a>. Production pattern: Azure API Management and containerised services on QNL Azure. Prepared by Vistas Global with FocusQ.</p>
+  <p data-i18n-html="foot">Endpoints: <a href="/api/v1/health">/api/v1/health</a> · <a href="/docs.html">Documentation and demo API key</a> · <a href="/openapi.json">OpenAPI 3.0</a>. This demo runs on Vercel. The production target is a containerised middle tier on Azure Kubernetes Service behind Azure API Management, on QNL's Azure subscription in Qatar Central. Prepared by Vistas Global with FocusQ.</p>
 </footer>
 
 <script>
@@ -116,19 +130,27 @@ const T = {
     simLbl:'Simulate a primary-provider failure:', simNone:'None', simTimeout:'Timeout', simError:'HTTP 503', simBad:'Unexpected response',
     results:'Results', hint:"Search in English or Arabic. Results are mapped from the provider's own format into one canonical record.",
     timing:'Timing (Addendum item 26)', noTiming:'Run a search to see upstream and middle-tier time reported separately.', trace:'What the middle tier did', raw:'Canonical response (JSON)',
-    foot:'Endpoints: <a href="/api/v1/search?q=Doha">/api/v1/search</a> · <a href="/api/v1/health">/api/v1/health</a> · <a href="/docs.html">Documentation</a> · <a href="/openapi.json">OpenAPI 3.0</a>. Production pattern: Azure API Management and containerised services on QNL Azure. Prepared by Vistas Global with FocusQ.',
+    target:'The 800 ms average target (Addendum 01 item 26) is measured on middle-tier processing time only, excluding upstream provider time.',
+    again:'Run the 10-request sample again', lastSearch:'Your last search', sampling:(i,n)=>`Live sample: request ${i} of ${n}…`,
+    mtAvg:'Middle-tier average', upAvg:'Upstream average (reported separately)', vsTarget:ms=>ms<=800?`Within the 800 ms target`:`Above the 800 ms target`,
+    sampleOf:(n,ok)=>`Live sample of ${n} requests just now (${ok} answered).`, colQ:'Query', colMt:'Middle tier', colUp:'Upstream', colSt:'Status', ms:'ms',
+    foot:"Endpoints: <a href=\"/api/v1/health\">/api/v1/health</a> · <a href=\"/docs.html\">Documentation and demo API key</a> · <a href=\"/openapi.json\">OpenAPI 3.0</a>. This demo runs on Vercel. The production target is a containerised middle tier on Azure Kubernetes Service behind Azure API Management, on QNL's Azure subscription in Qatar Central. Prepared by Vistas Global with FocusQ.",
     found:n=>`${n.toLocaleString('en')} records found`, from:'Source', online:'Online', total:'Total', upstream:'Upstream', mt:'Middle tier', searching:'Searching…', ext:'Continue your search externally',
-    st:{ 'ok':'OK', 'degraded-fallback':'Fallback used', 'unavailable':'Sources unavailable', 'invalid-request':'Invalid request' },
-    tr:t=>`${t.provider}, attempt ${t.attempt||'–'}: ${t.outcome}${t.reason?' ('+t.reason+')':''}${t.upstreamMs!=null?', '+t.upstreamMs+' ms':''}`, netErr:'The demonstration service could not be reached.' },
+    st:{ 'ok':'OK', 'degraded-fallback':'Fallback used', 'unavailable':'Sources unavailable', 'invalid-request':'Invalid request', 'rate-limited':'Rate limit reached', 'unauthorized':'API key missing', 'forbidden':'Not allowed' },
+    tr:t=>`${t.provider}, attempt ${t.attempt||'–'}: ${t.outcome}${t.reason?' ('+t.reason+')':''}${t.upstream_ms!=null?', '+t.upstream_ms+' ms':''}`, netErr:'The demonstration service could not be reached.' },
   ar: { title:'عرض توضيحي للتكامل عبر الطبقة الوسيطة', sub:'QNL-RFQ-90 · الملحق 01، البند 4 · قراءة فقط · غير متصل بأي نظام من أنظمة المكتبة',
     f1:'المتصفح', f2:'الطبقة الوسيطة (من جهة الخادم)', f3:'Open Library · البدائل: Google Books وInternet Archive ومكتبة الكونغرس', label:'البحث في سجلات المكتبة', search:'بحث',
     simLbl:'محاكاة تعطّل المصدر الأساسي:', simNone:'لا شيء', simTimeout:'انتهاء المهلة', simError:'HTTP 503', simBad:'استجابة غير متوقعة',
     results:'النتائج', hint:'ابحث بالعربية أو الإنجليزية. تُحوَّل النتائج من صيغة المصدر إلى سجلّ موحّد.',
     timing:'التوقيت (البند 26 من الملحق)', noTiming:'نفّذ بحثًا لعرض زمن المصدر وزمن الطبقة الوسيطة كلٌّ على حدة.', trace:'ما قامت به الطبقة الوسيطة', raw:'الاستجابة الموحّدة (JSON)',
-    foot:'نقاط الوصول: <a href="/api/v1/search?q=Doha">/api/v1/search</a> · <a href="/api/v1/health">/api/v1/health</a> · <a href="/docs.html">التوثيق</a> · <a href="/openapi.json">OpenAPI 3.0</a>. نمط الإنتاج: Azure API Management وخدمات في حاويات على Azure الخاص بالمكتبة. إعداد فيستاس جلوبال بالتعاون مع FocusQ.',
+    target:'يُقاس هدف المتوسط البالغ 800 مللي ثانية (الملحق 01، البند 26) على زمن معالجة الطبقة الوسيطة فقط، دون احتساب زمن المصادر الخارجية.',
+    again:'إعادة تشغيل عيّنة الطلبات العشرة', lastSearch:'آخر بحث أجريته', sampling:(i,n)=>`عيّنة حيّة: الطلب ${i} من ${n}…`,
+    mtAvg:'متوسط الطبقة الوسيطة', upAvg:'متوسط المصادر الخارجية (يُقاس منفصلًا)', vsTarget:ms=>ms<=800?'ضمن هدف 800 مللي ثانية':'أعلى من هدف 800 مللي ثانية',
+    sampleOf:(n,ok)=>`عيّنة حيّة من ${n} طلبات أُجريت الآن (أجاب منها ${ok}).`, colQ:'الاستعلام', colMt:'الطبقة الوسيطة', colUp:'المصدر الخارجي', colSt:'الحالة', ms:'مللي ثانية',
+    foot:"نقاط الوصول: <a href=\"/api/v1/health\">/api/v1/health</a> · <a href=\"/docs.html\">التوثيق ومفتاح العرض التوضيحي</a> · <a href=\"/openapi.json\">OpenAPI 3.0</a>. يعمل هذا العرض التوضيحي على منصة Vercel. أما بيئة الإنتاج المستهدفة فهي طبقة وسيطة في حاويات على Azure Kubernetes Service خلف Azure API Management، ضمن اشتراك Azure الخاص بالمكتبة في منطقة Qatar Central. إعداد فيستاس جلوبال بالتعاون مع FocusQ.",
     found:n=>`عدد السجلات: ${n.toLocaleString('ar')}`, from:'المصدر', online:'متاح إلكترونيًا', total:'الإجمالي', upstream:'المصدر الخارجي', mt:'الطبقة الوسيطة', searching:'جارٍ البحث…', ext:'متابعة البحث خارجيًا',
-    st:{ 'ok':'ناجح', 'degraded-fallback':'تم استخدام المصدر البديل', 'unavailable':'المصادر غير متاحة', 'invalid-request':'طلب غير صالح' },
-    tr:t=>`${t.provider}، المحاولة ${t.attempt||'–'}: ${t.outcome}${t.reason?' ('+t.reason+')':''}${t.upstreamMs!=null?'، '+t.upstreamMs+' مللي ثانية':''}`, netErr:'تعذّر الوصول إلى خدمة العرض التوضيحي.' }
+    st:{ 'ok':'ناجح', 'degraded-fallback':'تم استخدام المصدر البديل', 'unavailable':'المصادر غير متاحة', 'invalid-request':'طلب غير صالح', 'rate-limited':'تم بلوغ حد الطلبات', 'unauthorized':'مفتاح الواجهة مفقود', 'forbidden':'غير مسموح' },
+    tr:t=>`${t.provider}، المحاولة ${t.attempt||'–'}: ${t.outcome}${t.reason?' ('+t.reason+')':''}${t.upstream_ms!=null?'، '+t.upstream_ms+' مللي ثانية':''}`, netErr:'تعذّر الوصول إلى خدمة العرض التوضيحي.' }
 };
 let lang = 'en', sim = '', last = null;
 const $ = s => document.querySelector(s);
@@ -142,7 +164,7 @@ function applyLang() {
   const b = $('#langBtn'); b.textContent = lang === 'ar' ? 'English' : 'العربية'; b.lang = lang === 'ar' ? 'en' : 'ar';
   if (last) render(last);
 }
-$('#langBtn').onclick = () => { lang = lang === 'en' ? 'ar' : 'en'; applyLang(); };
+$('#langBtn').onclick = () => { lang = lang === 'en' ? 'ar' : 'en'; applyLang(); renderSample(); };
 document.querySelectorAll('[data-sim]').forEach(b => b.onclick = () => {
   sim = b.dataset.sim; document.querySelectorAll('[data-sim]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
 });
@@ -153,6 +175,7 @@ function render(d) {
   if (d.source) h += `<span class="meta">${esc(t.from)}: ${esc(d.source.label)} · ${esc(t.found(d.total || 0))}</span>`;
   h += `</p>`;
   if (d.status === 'unavailable') h += `<div class="notice">${esc(d.message[lang])} <a href="${esc(d.referral)}">${esc(t.ext)}</a></div>`;
+  else if (d.message && d.message[lang]) h += `<div class="notice">${esc(d.message[lang])}</div>`;
   if (d.errors) h += `<div class="notice">${esc(d.errors.join('; '))}</div>`;
   if (d.records && d.records.length) {
     h += '<ol class="results">' + d.records.map(r => `<li><a href="${esc(r.link)}" rel="noopener" target="_blank" dir="auto">${esc(r.title)}</a>
@@ -161,9 +184,9 @@ function render(d) {
   }
   $('#out').innerHTML = h;
   if (d.timing) {
-    const tm = d.timing, tot = Math.max(tm.totalMs, 1);
-    $('#timing').innerHTML = `<div class="bar"><i class="u" style="width:${tm.upstreamMs/tot*100}%"></i><i class="m" style="width:${tm.middleTierMs/tot*100}%"></i></div>
-      <dl class="timing"><dt>${esc(t.upstream)}</dt><dd>${tm.upstreamMs} ms</dd><dt>${esc(t.mt)}</dt><dd>${tm.middleTierMs} ms</dd><dt>${esc(t.total)}</dt><dd>${tm.totalMs} ms</dd></dl>`;
+    const tm = d.timing, tot = Math.max(tm.total_ms, 1);
+    $('#timing').innerHTML = `<div class="bar"><i class="u" style="width:${tm.upstream_ms/tot*100}%"></i><i class="m" style="width:${tm.middletier_ms/tot*100}%"></i></div>
+      <dl class="timing"><dt>${esc(t.upstream)}</dt><dd>${tm.upstream_ms} ms</dd><dt>${esc(t.mt)}</dt><dd>${tm.middletier_ms} ms</dd><dt>${esc(t.total)}</dt><dd>${tm.total_ms} ms</dd></dl>`;
   }
   $('#trace').innerHTML = d.trace ? '<ul class="trace">' + d.trace.map(x => `<li>${esc(t.tr(x))}</li>`).join('') + '</ul>' : '–';
   const slim = { ...d, records: (d.records || []).slice(0, 2) };
@@ -174,9 +197,41 @@ $('#f').onsubmit = async e => {
   e.preventDefault();
   $('#out').innerHTML = `<h2>${esc(T[lang].results)}</h2><p class="meta">${esc(T[lang].searching)}</p>`;
   const p = new URLSearchParams({ q: $('#q').value, lang, limit: '10' }); if (sim) p.set('simulate', sim);
-  try { const r = await fetch('/api/v1/search?' + p); last = await r.json(); render(last); }
+  try { const r = await fetch('/api/demo/search?' + p, { cache: 'no-store' }); last = await r.json(); render(last); }
   catch { $('#out').innerHTML = `<div class="notice">${esc(T[lang].netErr)}</div>`; }
 };
+
+// Live timing sample (Addendum 01 item 26): 10 requests through the same server route,
+// one after another, so every figure is a fresh measurement.
+const SAMPLE = ['Doha', 'Al-Mutanabbi', 'pearl diving', 'الدوحة', 'Qatar history', 'المتنبي', 'Arabic poetry', 'Gulf maritime trade', 'Ibn Khaldun', 'الخليج العربي'];
+let sampleRows = [], sampleRunning = false, sampleAt = 0;
+const avg = xs => xs.length ? Math.round(xs.reduce((a, b) => a + b, 0) / xs.length) : 0;
+function renderSample(i) {
+  const t = T[lang], ok = sampleRows.filter(r => r.timing);
+  if (i == null && sampleRunning) i = sampleAt; // language switched mid-sample: keep showing progress
+  if (i != null) { sampleAt = i; $('#sample').innerHTML = `<p class="meta">${esc(t.sampling(i + 1, SAMPLE.length))}</p>`; return; }
+  if (!sampleRows.length) return;
+  const mt = avg(ok.map(r => r.timing.middletier_ms)), up = avg(ok.map(r => r.timing.upstream_ms));
+  $('#sample').innerHTML = `<p class="meta">${esc(t.sampleOf(sampleRows.length, ok.length))}</p>
+    <div class="kpi"><div>${esc(t.mtAvg)}<b>${mt} ${esc(t.ms)}</b><span class="${mt <= 800 ? 'goal' : 'miss'}">${esc(t.vsTarget(mt))}</span></div>
+    <div>${esc(t.upAvg)}<b>${up} ${esc(t.ms)}</b></div></div>
+    <table class="sample"><thead><tr><th scope="col">${esc(t.colQ)}</th><th scope="col" class="n">${esc(t.colMt)}</th><th scope="col" class="n">${esc(t.colUp)}</th><th scope="col">${esc(t.colSt)}</th></tr></thead><tbody>
+    ${sampleRows.map(r => `<tr><td dir="auto">${esc(r.q)}</td><td class="n">${r.timing ? r.timing.middletier_ms + ' ms' : '–'}</td><td class="n">${r.timing ? r.timing.upstream_ms + ' ms' : '–'}</td><td>${esc(t.st[r.status] || r.status)}</td></tr>`).join('')}
+    </tbody></table>`;
+}
+async function runSample() {
+  if (sampleRunning) return; sampleRunning = true; sampleRows = []; $('#sampleBtn').disabled = true;
+  for (let i = 0; i < SAMPLE.length; i++) {
+    renderSample(i);
+    try {
+      const r = await fetch('/api/demo/search?' + new URLSearchParams({ q: SAMPLE[i], lang, limit: '5' }), { cache: 'no-store' });
+      const d = await r.json(); sampleRows.push({ q: SAMPLE[i], status: d.status, timing: d.timing });
+    } catch { sampleRows.push({ q: SAMPLE[i], status: 'unavailable' }); }
+  }
+  sampleRunning = false; $('#sampleBtn').disabled = false; renderSample();
+}
+$('#sampleBtn').onclick = runSample;
+runSample();
 </script>
 </body>
 </html>

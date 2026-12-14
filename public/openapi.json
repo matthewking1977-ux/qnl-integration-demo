@@ -1,0 +1,158 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "QNL tender-stage integration demonstration: middle-tier search API",
+    "version": "1.3.0",
+    "description": "Read-only server-side intermediary that calls an external library search API, maps the response to a canonical record, and handles failure (timeout, retry, circuit breaker, fallback chain: Open Library, then Google Books, Internet Archive and Library of Congress; a 9-second overall time budget; graceful degradation). Every request needs an API key in the X-API-Key header and is rate limited per key. Prepared for QNL-RFQ-90, Addendum 01 item 4. Not connected to any QNL system. This demo runs on Vercel. The production target is a containerised middle tier on Azure Kubernetes Service behind Azure API Management, on QNL's Azure subscription in Qatar Central."
+  },
+  "servers": [{ "url": "/api/v1" }],
+  "security": [{ "ApiKeyAuth": [] }],
+  "paths": {
+    "/search": {
+      "get": {
+        "operationId": "searchRecords",
+        "summary": "Search library records through the middle tier",
+        "parameters": [
+          { "name": "q", "in": "query", "required": true, "schema": { "type": "string", "maxLength": 200 }, "description": "Search terms, English or Arabic." },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 20, "default": 10 } },
+          { "name": "lang", "in": "query", "schema": { "type": "string", "enum": ["en", "ar"], "default": "en" }, "description": "Language of user-facing messages." },
+          { "name": "simulate", "in": "query", "schema": { "type": "string", "enum": ["timeout", "error", "bad-payload"] }, "description": "Demonstration only, and only with the demo key: forces a failure on the primary provider to show failure handling. Any other key gets 403." }
+        ],
+        "responses": {
+          "200": {
+            "description": "Results from the primary provider (status ok) or from a fallback provider (status degraded-fallback).",
+            "headers": {
+              "X-Request-Id": { "schema": { "type": "string" } },
+              "Server-Timing": { "schema": { "type": "string" }, "description": "upstream, middletier and total durations in ms; the same names and values as the timing object (upstream_ms, middletier_ms, total_ms)." },
+              "X-RateLimit-Limit": { "$ref": "#/components/headers/RateLimitLimit" },
+              "X-RateLimit-Remaining": { "$ref": "#/components/headers/RateLimitRemaining" }
+            },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SearchResponse" } } }
+          },
+          "400": { "description": "Invalid request (missing or over-long q, unknown simulate value).", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ValidationError" } } } },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "405": { "description": "Non-GET method: the integration is read-only." },
+          "429": { "$ref": "#/components/responses/TooManyRequests" },
+          "503": {
+            "description": "No provider answered within the time budget. The body is still usable: a bilingual message and a referral link.",
+            "headers": {
+              "Retry-After": { "schema": { "type": "integer" }, "description": "Seconds to wait before retrying." },
+              "X-Request-Id": { "schema": { "type": "string" } },
+              "Server-Timing": { "schema": { "type": "string" } }
+            },
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SearchResponse" } } }
+          }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "operationId": "getHealth",
+        "summary": "Middle-tier health. Public: overall status and version. With a valid API key: provider settings and circuit-breaker state.",
+        "security": [{}, { "ApiKeyAuth": [] }],
+        "responses": {
+          "200": { "description": "Health snapshot", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Health" } } } },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "429": { "$ref": "#/components/responses/TooManyRequests" }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ApiKeyAuth": { "type": "apiKey", "in": "header", "name": "X-API-Key", "description": "A public demo key for evaluators is printed on /docs.html. It is rate limited to 30 requests a minute." }
+    },
+    "headers": {
+      "RateLimitLimit": { "schema": { "type": "integer" }, "description": "Requests allowed per minute for this key." },
+      "RateLimitRemaining": { "schema": { "type": "integer" }, "description": "Requests left in the current minute." }
+    },
+    "responses": {
+      "Unauthorized": {
+        "description": "Missing API key.",
+        "headers": { "WWW-Authenticate": { "schema": { "type": "string" } } },
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "Forbidden": {
+        "description": "The API key is not valid, or simulate was used without the demo key.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "TooManyRequests": {
+        "description": "Rate limit reached for this key (30 a minute for the demo key).",
+        "headers": {
+          "Retry-After": { "schema": { "type": "integer" }, "description": "Seconds until the next minute window." },
+          "X-RateLimit-Limit": { "$ref": "#/components/headers/RateLimitLimit" },
+          "X-RateLimit-Remaining": { "$ref": "#/components/headers/RateLimitRemaining" }
+        },
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      }
+    },
+    "schemas": {
+      "Record": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "example": "ol:OL45804W" },
+          "title": { "type": "string" },
+          "creators": { "type": "array", "items": { "type": "string" } },
+          "year": { "type": "integer", "nullable": true },
+          "languages": { "type": "array", "items": { "type": "string" } },
+          "format": { "type": "string", "example": "book" },
+          "subjects": { "type": "array", "items": { "type": "string" } },
+          "online": { "type": "boolean" },
+          "source": { "type": "string", "enum": ["openlibrary", "googlebooks", "internetarchive", "loc"] },
+          "link": { "type": "string", "format": "uri" }
+        }
+      },
+      "Timing": {
+        "type": "object",
+        "description": "Same names as the Server-Timing header entries. The 800 ms average target (Addendum 01 item 26) applies to middletier_ms only.",
+        "properties": {
+          "upstream_ms": { "type": "integer", "description": "Time spent waiting for providers, all attempts." },
+          "middletier_ms": { "type": "integer", "description": "Middle-tier processing time: total minus upstream (includes the 250 ms back-off wait when a retry happens)." },
+          "total_ms": { "type": "integer" }
+        },
+        "required": ["upstream_ms", "middletier_ms", "total_ms"]
+      },
+      "SearchResponse": {
+        "type": "object",
+        "properties": {
+          "requestId": { "type": "string" },
+          "status": { "type": "string", "enum": ["ok", "degraded-fallback", "unavailable"] },
+          "query": { "type": "object", "properties": { "q": { "type": "string" }, "limit": { "type": "integer" }, "lang": { "type": "string" } } },
+          "source": { "type": "object", "properties": { "id": { "type": "string" }, "label": { "type": "string" } } },
+          "total": { "type": "integer" },
+          "records": { "type": "array", "items": { "$ref": "#/components/schemas/Record" } },
+          "message": { "type": "object", "properties": { "en": { "type": "string" }, "ar": { "type": "string" } } },
+          "referral": { "type": "string" },
+          "timing": { "$ref": "#/components/schemas/Timing" },
+          "budget": { "type": "object", "properties": { "total_ms": { "type": "integer", "example": 9000 } } },
+          "trace": { "type": "array", "items": { "type": "object" } },
+          "circuit": { "type": "object" }
+        }
+      },
+      "Health": {
+        "type": "object",
+        "properties": {
+          "status": { "type": "string", "example": "ok" },
+          "version": { "type": "string", "example": "1.3.0" },
+          "providers": { "type": "array", "items": { "type": "object" }, "description": "With an API key only." },
+          "settings": { "type": "object", "description": "With an API key only." },
+          "circuit": { "type": "object", "description": "With an API key only." }
+        },
+        "required": ["status", "version"]
+      },
+      "ValidationError": { "type": "object", "properties": { "requestId": { "type": "string" }, "status": { "type": "string" }, "errors": { "type": "array", "items": { "type": "string" } } } },
+      "Error": {
+        "type": "object",
+        "properties": {
+          "requestId": { "type": "string" },
+          "status": { "type": "string", "enum": ["unauthorized", "forbidden", "rate-limited"] },
+          "httpStatus": { "type": "integer" },
+          "message": { "type": "object", "properties": { "en": { "type": "string" }, "ar": { "type": "string" } } },
+          "errors": { "type": "array", "items": { "type": "string" } },
+          "retryAfterSeconds": { "type": "integer" }
+        }
+      }
+    }
+  }
+}
