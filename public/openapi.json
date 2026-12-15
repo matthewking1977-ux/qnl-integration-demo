@@ -23,7 +23,7 @@
             "description": "Results from the primary provider (status ok) or from a fallback provider (status degraded-fallback).",
             "headers": {
               "X-Request-Id": { "schema": { "type": "string" } },
-              "Server-Timing": { "schema": { "type": "string" }, "description": "upstream, middletier and total durations in ms; the same names and values as the timing object (upstream_ms, middletier_ms, total_ms)." },
+              "Server-Timing": { "schema": { "type": "string" }, "description": "Three entries, named exactly like the timing object fields, with dur= values in milliseconds: upstream_ms;dur=374, middletier_ms;dur=1, total_ms;dur=375" },
               "X-RateLimit-Limit": { "$ref": "#/components/headers/RateLimitLimit" },
               "X-RateLimit-Remaining": { "$ref": "#/components/headers/RateLimitRemaining" }
             },
@@ -39,7 +39,7 @@
             "headers": {
               "Retry-After": { "schema": { "type": "integer" }, "description": "Seconds to wait before retrying." },
               "X-Request-Id": { "schema": { "type": "string" } },
-              "Server-Timing": { "schema": { "type": "string" } }
+              "Server-Timing": { "schema": { "type": "string" }, "description": "upstream_ms, middletier_ms and total_ms entries with dur= values in milliseconds, as on 200 responses." }
             },
             "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SearchResponse" } } }
           }
@@ -105,7 +105,7 @@
       },
       "Timing": {
         "type": "object",
-        "description": "Same names as the Server-Timing header entries. The 800 ms average target (Addendum 01 item 26) applies to middletier_ms only.",
+        "description": "Same names and values as the Server-Timing header entries (upstream_ms, middletier_ms, total_ms). The 800 ms average target (Addendum 01 item 26) applies to middletier_ms only.",
         "properties": {
           "upstream_ms": { "type": "integer", "description": "Time spent waiting for providers, all attempts." },
           "middletier_ms": { "type": "integer", "description": "Middle-tier processing time: total minus upstream (includes the 250 ms back-off wait when a retry happens)." },

@@ -55,6 +55,9 @@
   .kpi div { border:1px solid var(--line); border-radius:4px; padding:8px; }
   .kpi b { display:block; font-size:22px; font-weight:500; font-variant-numeric:tabular-nums; }
   .kpi .goal { color:var(--ok); } .kpi .miss { color:var(--bad); }
+  .mark { display:inline-block; margin-top:4px; padding:1px 8px; border-radius:3px; font-weight:500; color:#fff; }
+  .mark.pass { background:var(--ok); } .mark.fail { background:var(--bad); }
+  .sample-err { padding:10px; border-inline-start:4px solid var(--bad); background:#fff5f5; font-size:13px; margin:10px 0; }
   table.sample { width:100%; border-collapse:collapse; font-size:12px; font-variant-numeric:tabular-nums; }
   table.sample th, table.sample td { border-top:1px solid var(--line); padding:3px 4px; text-align:start; font-weight:400; }
   table.sample th { color:var(--mute); }
@@ -102,7 +105,7 @@
       <section class="panel" id="timing-panel" aria-labelledby="timing-h">
         <h2 id="timing-h" data-i18n="timing">Timing (Addendum item 26)</h2>
         <p class="meta" data-i18n="target">The 800 ms average target (Addendum 01 item 26) is measured on middle-tier processing time only, excluding upstream provider time.</p>
-        <div id="sample" aria-live="polite"></div>
+        <div id="sample" aria-live="polite"><p class="meta">Starting the 10-request timing sample…</p><noscript><p class="sample-err">The live timing sample needs JavaScript. Without it, call the API as described in the documentation; every response carries its own timing.</p></noscript></div>
         <button type="button" class="again" id="sampleBtn" data-i18n="again">Run the 10-request sample again</button>
         <h3 class="sub" data-i18n="lastSearch">Your last search</h3>
         <div id="timing" class="meta" data-i18n="noTiming">Run a search to see upstream and middle-tier time reported separately.</div>
@@ -133,7 +136,10 @@ const T = {
     target:'The 800 ms average target (Addendum 01 item 26) is measured on middle-tier processing time only, excluding upstream provider time.',
     again:'Run the 10-request sample again', lastSearch:'Your last search', sampling:(i,n)=>`Live sample: request ${i} of ${n}…`,
     mtAvg:'Middle-tier average', upAvg:'Upstream average (reported separately)', vsTarget:ms=>ms<=800?`Within the 800 ms target`:`Above the 800 ms target`,
-    sampleOf:(n,ok)=>`Live sample of ${n} requests just now (${ok} answered).`, colQ:'Query', colMt:'Middle tier', colUp:'Upstream', colSt:'Status', ms:'ms',
+    sampleOf:(n,ok)=>`Live sample of ${n} requests just now (${ok} answered).`, colQ:'Query', colMt:'Middle tier', colUp:'Upstream', colSt:'Status', ms:'ms', pass:'Pass', fail:'Fail', noAnswer:'No answer',
+    passNote:(mt)=>`Middle-tier average ${mt} ms against the 800 ms target`,
+    sampleFail:'The timing sample did not complete: none of the 10 searches got an answer from the library sources, so there is no average to report. Check your connection, then run it again.',
+    samplePartial:(n,ok)=>`${n-ok} of ${n} requests got no answer, so the averages use the ${ok} that did.`,
     foot:"Endpoints: <a href=\"/api/v1/health\">/api/v1/health</a> · <a href=\"/docs.html\">Documentation and demo API key</a> · <a href=\"/openapi.json\">OpenAPI 3.0</a>. This demo runs on Vercel. The production target is a containerised middle tier on Azure Kubernetes Service behind Azure API Management, on QNL's Azure subscription in Qatar Central. Prepared by Vistas Global with FocusQ.",
     found:n=>`${n.toLocaleString('en')} records found`, from:'Source', online:'Online', total:'Total', upstream:'Upstream', mt:'Middle tier', searching:'Searching…', ext:'Continue your search externally',
     st:{ 'ok':'OK', 'degraded-fallback':'Fallback used', 'unavailable':'Sources unavailable', 'invalid-request':'Invalid request', 'rate-limited':'Rate limit reached', 'unauthorized':'API key missing', 'forbidden':'Not allowed' },
@@ -146,7 +152,10 @@ const T = {
     target:'يُقاس هدف المتوسط البالغ 800 مللي ثانية (الملحق 01، البند 26) على زمن معالجة الطبقة الوسيطة فقط، دون احتساب زمن المصادر الخارجية.',
     again:'إعادة تشغيل عيّنة الطلبات العشرة', lastSearch:'آخر بحث أجريته', sampling:(i,n)=>`عيّنة حيّة: الطلب ${i} من ${n}…`,
     mtAvg:'متوسط الطبقة الوسيطة', upAvg:'متوسط المصادر الخارجية (يُقاس منفصلًا)', vsTarget:ms=>ms<=800?'ضمن هدف 800 مللي ثانية':'أعلى من هدف 800 مللي ثانية',
-    sampleOf:(n,ok)=>`عيّنة حيّة من ${n} طلبات أُجريت الآن (أجاب منها ${ok}).`, colQ:'الاستعلام', colMt:'الطبقة الوسيطة', colUp:'المصدر الخارجي', colSt:'الحالة', ms:'مللي ثانية',
+    sampleOf:(n,ok)=>`عيّنة حيّة من ${n} طلبات أُجريت الآن (أجاب منها ${ok}).`, colQ:'الاستعلام', colMt:'الطبقة الوسيطة', colUp:'المصدر الخارجي', colSt:'الحالة', ms:'مللي ثانية', pass:'نجاح', fail:'إخفاق', noAnswer:'لا إجابة',
+    passNote:(mt)=>`متوسط الطبقة الوسيطة ${mt} مللي ثانية مقابل هدف 800 مللي ثانية`,
+    sampleFail:'لم تكتمل عيّنة التوقيت: لم يتلقَّ أيٌّ من عمليات البحث العشر إجابة من مصادر المكتبة، لذا لا يوجد متوسط لعرضه. تحقّق من الاتصال، ثم أعد تشغيلها.',
+    samplePartial:(n,ok)=>`لم يُجَب ${n-ok} من أصل ${n} طلبات، لذا يُحسب المتوسطان من الطلبات الـ${ok} التي أُجيبت.`,
     foot:"نقاط الوصول: <a href=\"/api/v1/health\">/api/v1/health</a> · <a href=\"/docs.html\">التوثيق ومفتاح العرض التوضيحي</a> · <a href=\"/openapi.json\">OpenAPI 3.0</a>. يعمل هذا العرض التوضيحي على منصة Vercel. أما بيئة الإنتاج المستهدفة فهي طبقة وسيطة في حاويات على Azure Kubernetes Service خلف Azure API Management، ضمن اشتراك Azure الخاص بالمكتبة في منطقة Qatar Central. إعداد فيستاس جلوبال بالتعاون مع FocusQ.",
     found:n=>`عدد السجلات: ${n.toLocaleString('ar')}`, from:'المصدر', online:'متاح إلكترونيًا', total:'الإجمالي', upstream:'المصدر الخارجي', mt:'الطبقة الوسيطة', searching:'جارٍ البحث…', ext:'متابعة البحث خارجيًا',
     st:{ 'ok':'ناجح', 'degraded-fallback':'تم استخدام المصدر البديل', 'unavailable':'المصادر غير متاحة', 'invalid-request':'طلب غير صالح', 'rate-limited':'تم بلوغ حد الطلبات', 'unauthorized':'مفتاح الواجهة مفقود', 'forbidden':'غير مسموح' },
@@ -201,37 +210,51 @@ $('#f').onsubmit = async e => {
   catch { $('#out').innerHTML = `<div class="notice">${esc(T[lang].netErr)}</div>`; }
 };
 
-// Live timing sample (Addendum 01 item 26): 10 requests through the same server route,
-// one after another, so every figure is a fresh measurement.
+// Live timing sample (Addendum 01 item 26): runs by itself when the page loads, 10 requests
+// through the same server route, one after another, so every figure is a fresh measurement.
 const SAMPLE = ['Doha', 'Al-Mutanabbi', 'pearl diving', 'الدوحة', 'Qatar history', 'المتنبي', 'Arabic poetry', 'Gulf maritime trade', 'Ibn Khaldun', 'الخليج العربي'];
+const SAMPLE_TIMEOUT_MS = 15000; // per request: the 9 s middle-tier budget plus network time
 let sampleRows = [], sampleRunning = false, sampleAt = 0;
+// A request counts only if the search answered (from the primary or a fallback provider).
+const answered = r => r.timing && (r.status === 'ok' || r.status === 'degraded-fallback');
 const avg = xs => xs.length ? Math.round(xs.reduce((a, b) => a + b, 0) / xs.length) : 0;
 function renderSample(i) {
-  const t = T[lang], ok = sampleRows.filter(r => r.timing);
+  const t = T[lang], ok = sampleRows.filter(answered);
   if (i == null && sampleRunning) i = sampleAt; // language switched mid-sample: keep showing progress
   if (i != null) { sampleAt = i; $('#sample').innerHTML = `<p class="meta">${esc(t.sampling(i + 1, SAMPLE.length))}</p>`; return; }
   if (!sampleRows.length) return;
-  const mt = avg(ok.map(r => r.timing.middletier_ms)), up = avg(ok.map(r => r.timing.upstream_ms));
-  $('#sample').innerHTML = `<p class="meta">${esc(t.sampleOf(sampleRows.length, ok.length))}</p>
-    <div class="kpi"><div>${esc(t.mtAvg)}<b>${mt} ${esc(t.ms)}</b><span class="${mt <= 800 ? 'goal' : 'miss'}">${esc(t.vsTarget(mt))}</span></div>
-    <div>${esc(t.upAvg)}<b>${up} ${esc(t.ms)}</b></div></div>
-    <table class="sample"><thead><tr><th scope="col">${esc(t.colQ)}</th><th scope="col" class="n">${esc(t.colMt)}</th><th scope="col" class="n">${esc(t.colUp)}</th><th scope="col">${esc(t.colSt)}</th></tr></thead><tbody>
-    ${sampleRows.map(r => `<tr><td dir="auto">${esc(r.q)}</td><td class="n">${r.timing ? r.timing.middletier_ms + ' ms' : '–'}</td><td class="n">${r.timing ? r.timing.upstream_ms + ' ms' : '–'}</td><td>${esc(t.st[r.status] || r.status)}</td></tr>`).join('')}
+  const rows = () => `<table class="sample"><thead><tr><th scope="col">${esc(t.colQ)}</th><th scope="col" class="n">${esc(t.colUp)}</th><th scope="col" class="n">${esc(t.colMt)}</th><th scope="col">${esc(t.colSt)}</th></tr></thead><tbody>
+    ${sampleRows.map(r => `<tr><td dir="auto">${esc(r.q)}</td><td class="n">${r.timing ? r.timing.upstream_ms + ' ms' : '–'}</td><td class="n">${r.timing ? r.timing.middletier_ms + ' ms' : '–'}</td><td>${esc(r.status ? (t.st[r.status] || r.status) : t.noAnswer)}</td></tr>`).join('')}
     </tbody></table>`;
+  if (!ok.length) { $('#sample').innerHTML = `<p class="sample-err" role="alert">${esc(t.sampleFail)}</p>${sampleRows.some(r => r.status) ? rows() : ''}`; return; }
+  const mt = avg(ok.map(r => r.timing.middletier_ms)), up = avg(ok.map(r => r.timing.upstream_ms)), pass = mt <= 800;
+  $('#sample').innerHTML = `<p class="meta">${esc(t.sampleOf(sampleRows.length, ok.length))}</p>
+    ${ok.length < sampleRows.length ? `<p class="sample-err">${esc(t.samplePartial(sampleRows.length, ok.length))}</p>` : ''}
+    <div class="kpi"><div>${esc(t.mtAvg)}<b>${mt} ${esc(t.ms)}</b><span class="mark ${pass ? 'pass' : 'fail'}">${pass ? '✓' : '✗'} ${esc(pass ? t.pass : t.fail)}</span>
+      <span class="${pass ? 'goal' : 'miss'}" style="display:block">${esc(t.vsTarget(mt))}</span></div>
+    <div>${esc(t.upAvg)}<b>${up} ${esc(t.ms)}</b></div></div>
+    <p class="meta">${esc(t.passNote(mt))}</p>${rows()}`;
 }
 async function runSample() {
   if (sampleRunning) return; sampleRunning = true; sampleRows = []; $('#sampleBtn').disabled = true;
-  for (let i = 0; i < SAMPLE.length; i++) {
-    renderSample(i);
-    try {
-      const r = await fetch('/api/demo/search?' + new URLSearchParams({ q: SAMPLE[i], lang, limit: '5' }), { cache: 'no-store' });
-      const d = await r.json(); sampleRows.push({ q: SAMPLE[i], status: d.status, timing: d.timing });
-    } catch { sampleRows.push({ q: SAMPLE[i], status: 'unavailable' }); }
+  try {
+    for (let i = 0; i < SAMPLE.length; i++) {
+      renderSample(i);
+      const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), SAMPLE_TIMEOUT_MS);
+      try {
+        const r = await fetch('/api/demo/search?' + new URLSearchParams({ q: SAMPLE[i], lang, limit: '5' }), { cache: 'no-store', signal: ctrl.signal });
+        const d = await r.json();
+        sampleRows.push({ q: SAMPLE[i], status: d.status || null, timing: d.timing && Number.isFinite(d.timing.middletier_ms) ? d.timing : null });
+      } catch { sampleRows.push({ q: SAMPLE[i], status: null, timing: null }); }
+      finally { clearTimeout(timer); }
+    }
+  } finally {
+    sampleRunning = false; $('#sampleBtn').disabled = false;
+    try { renderSample(); } catch { $('#sample').innerHTML = `<p class="sample-err" role="alert">${esc(T[lang].sampleFail)}</p>`; }
   }
-  sampleRunning = false; $('#sampleBtn').disabled = false; renderSample();
 }
 $('#sampleBtn').onclick = runSample;
-runSample();
+runSample(); // no click needed: the sample starts as soon as the page loads
 </script>
 </body>
 </html>

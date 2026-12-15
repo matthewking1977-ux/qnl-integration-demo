@@ -103,7 +103,9 @@ Canonical JSON + X-Request-Id + Server-Timing headers</pre>
 <p>In this demo the circuit state is held per serverless instance, so the search response and the health endpoint can briefly disagree. In production the circuit state is held in a shared store (Azure Managed Redis).</p>
 
 <h2>6. Observability</h2>
-<p>Every response carries <code>X-Request-Id</code> and a <code>Server-Timing</code> header with <code>upstream</code>, <code>middletier</code> and <code>total</code> durations. The JSON body carries the same three values under the same names: <code>timing.upstream_ms</code>, <code>timing.middletier_ms</code> and <code>timing.total_ms</code>.</p>
+<p>Every response carries <code>X-Request-Id</code> and a <code>Server-Timing</code> header with three entries, <code>upstream_ms</code>, <code>middletier_ms</code> and <code>total_ms</code>, each with a <code>dur=</code> value in milliseconds. The JSON body carries the same three values under the same names: <code>timing.upstream_ms</code>, <code>timing.middletier_ms</code> and <code>timing.total_ms</code>.</p>
+<pre>Server-Timing: upstream_ms;dur=374, middletier_ms;dur=1, total_ms;dur=375
+"timing": { "upstream_ms": 374, "middletier_ms": 1, "total_ms": 375 }</pre>
 <p><strong>The 800 ms average target (Addendum 01 item 26) is measured on middle-tier processing time only, excluding upstream provider time.</strong> Upstream time depends on the external provider and is reported separately. <code>middletier_ms</code> is total time minus upstream time, so on a request that retries it also includes the deliberate back-off wait (250 ms per retry); a normal request has no retries. The <a href="/#timing">demo homepage</a> runs a live sample of 10 requests and shows the middle-tier average against the 800 ms target, with upstream time alongside.</p>
 <p>Each request writes one structured log line (request ID, key name, status, timing, trace and the search query text). In production these logs go to Azure Monitor and Application Insights.</p>
 
